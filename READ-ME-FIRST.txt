@@ -1,0 +1,2 @@
+BE THE MONSTER - all files are in ONE folder (no subfolders).
+Upload ALL of them to GitHub (any order), then deploy on Railway. Needed: server.js, package.json, index.html, and all .js/.css files.

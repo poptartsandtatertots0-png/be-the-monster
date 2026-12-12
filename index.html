@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05080a">
+<title>BE THE MONSTER</title>
+<link rel="stylesheet" href="/style.css">
+<!--IMPORTMAP-->
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- ГЛАВНОЕ МЕНЮ -->
+<section id="menu" class="screen">
+  <div class="menu-bg"></div>
+  <div class="menu-box">
+    <h1 class="title"><span>BE THE</span> MONSTER</h1>
+    <p class="subtitle">Мультиплеерный хоррор · выживи или стань чудовищем</p>
+    <label class="field">
+      <span>Ваш ник</span>
+      <input id="nick" type="text" maxlength="14" placeholder="Введите ник" autocomplete="off" spellcheck="false">
+    </label>
+    <button id="btnPlay" class="btn primary">ИГРАТЬ</button>
+    <div class="row">
+      <button id="btnCreate" class="btn">СОЗДАТЬ КОМНАТУ</button>
+    </div>
+    <div class="join">
+      <input id="code" type="text" maxlength="5" placeholder="КОД КОМНАТЫ" autocomplete="off" spellcheck="false" autocapitalize="characters">
+      <button id="btnJoin" class="btn">ВОЙТИ В КОМНАТУ</button>
+    </div>
+    <button id="btnSettings" class="btn ghost">НАСТРОЙКИ</button>
+    <p id="menuErr" class="err" role="alert"></p>
+    <p class="hint">Играйте с друзьями: создайте комнату и отправьте им код.</p>
+  </div>
+</section>
+
+<!-- НАСТРОЙКИ -->
+<section id="settings" class="screen hidden">
+  <div class="menu-bg"></div>
+  <div class="menu-box">
+    <h2>НАСТРОЙКИ</h2>
+    <label class="slider"><span>Громкость</span><input id="setVol" type="range" min="0" max="100" value="80"><b id="setVolV">80</b></label>
+    <label class="slider"><span>Чувствительность камеры</span><input id="setSens" type="range" min="20" max="200" value="100"><b id="setSensV">100</b></label>
+    <label class="field"><span>Графика</span>
+      <select id="setQ"><option value="0">Низкая (быстро)</option><option value="1" selected>Средняя</option><option value="2">Высокая (тени, чёткость)</option></select>
+    </label>
+    <label class="check"><input id="setInvert" type="checkbox"><span>Инвертировать камеру по вертикали</span></label>
+    <button id="btnSettingsBack" class="btn primary">НАЗАД</button>
+  </div>
+</section>
+
+<!-- ИГРОВОЙ ИНТЕРФЕЙС -->
+<div id="hud" class="hidden">
+  <div id="topLeft" class="panel">
+    <div class="room-code"><small>КОД КОМНАТЫ</small><b id="roomCode">-----</b><button id="btnCopy" class="mini" title="Скопировать">⧉</button></div>
+    <div id="phaseTitle" class="phase-title"></div>
+    <ul id="plist"></ul>
+  </div>
+  <div id="topCenter">
+    <div id="timer" class="timer"></div>
+    <div id="alive" class="alive hidden"></div>
+  </div>
+  <canvas id="minimap" width="300" height="300"></canvas>
+  <div id="toasts"></div>
+  <div id="killfeed"></div>
+  <div id="centerMsg" class="center-msg hidden"></div>
+  <div id="hostBar" class="hostbar hidden">
+    <div id="hostHint"></div>
+    <button id="btnStart" class="btn primary">НАЧАТЬ ГОЛОСОВАНИЕ</button>
+    <button id="btnLeave" class="btn ghost small">ВЫЙТИ</button>
+  </div>
+  <button id="btnMenu" class="mini menu-btn" title="Меню">☰</button>
+  <div id="hpWrap" class="hp hidden"><div id="hpBar"></div><span id="hpTxt">100</span></div>
+  <div id="specBar" class="spec hidden">Вы наблюдаете за <b id="specName"></b> · нажмите, чтобы сменить</div>
+  <div id="vignette"></div>
+</div>
+
+<!-- МОБИЛЬНОЕ/ИГРОВОЕ УПРАВЛЕНИЕ -->
+<div id="controls" class="hidden">
+  <div id="joyZone"><div id="joyBase"><div id="joyKnob"></div></div></div>
+  <div id="actions">
+    <button id="btnTransform" class="act hidden" data-act="transform"><i>⟳</i><span>ПРЕВРАТИТЬСЯ</span></button>
+    <button id="btnSlash" class="act hidden" data-act="slash"><i>✦</i><span>УДАР</span></button>
+    <button id="btnJump" class="act" data-act="jump"><i>▲</i><span>ПРЫЖОК</span></button>
+    <button id="btnRun" class="act big" data-act="run"><i>»</i><span>БЕГ</span></button>
+  </div>
+</div>
+
+<!-- ОВЕРЛЕИ -->
+<div id="overlay" class="hidden"></div>
+<div id="conn" class="hidden"><div><div class="spinner"></div><p id="connTxt">Соединение потеряно. Переподключение…</p></div></div>
+<div id="rotate" class="hidden"><p>Поверните устройство горизонтально для лучшего управления</p></div>
+
+<script type="module" src="/main.js"></script>
+</body>
+</html>

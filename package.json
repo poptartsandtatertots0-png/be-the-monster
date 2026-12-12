@@ -1,0 +1,17 @@
+{
+  "name": "be-the-monster",
+  "version": "1.0.0",
+  "description": "BE THE MONSTER — мультиплеерная 3D хоррор-игра в браузере",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "ws": "^8.18.0"
+  }
+}

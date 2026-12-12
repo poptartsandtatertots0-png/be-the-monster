@@ -29,9 +29,35 @@
       <input id="code" type="text" maxlength="5" placeholder="КОД КОМНАТЫ" autocomplete="off" spellcheck="false" autocapitalize="characters">
       <button id="btnJoin" class="btn">ВОЙТИ В КОМНАТУ</button>
     </div>
-    <button id="btnSettings" class="btn ghost">НАСТРОЙКИ</button>
+    <div class="row">
+      <button id="btnCustom" class="btn accent">🎨 ПЕРСОНАЖ</button>
+      <button id="btnSettings" class="btn ghost">НАСТРОЙКИ</button>
+    </div>
     <p id="menuErr" class="err" role="alert"></p>
     <p class="hint">Играйте с друзьями: создайте комнату и отправьте им код.</p>
+  </div>
+</section>
+
+<!-- КАСТОМИЗАЦИЯ ПЕРСОНАЖА -->
+<section id="custom" class="screen hidden">
+  <div class="menu-bg"></div>
+  <div class="menu-box custom-box">
+    <h2>ПЕРСОНАЖ</h2>
+    <div class="custom-wrap">
+      <div class="pv-wrap">
+        <canvas id="pv" width="360" height="460"></canvas>
+        <div class="pv-tabs">
+          <button id="pvHuman" class="mini-btn on">Человек</button>
+          <button id="pvMonster" class="mini-btn">Монстр</button>
+        </div>
+      </div>
+      <div id="customOpts" class="custom-opts"></div>
+    </div>
+    <div class="row">
+      <button id="btnRandom" class="btn ghost">🎲 СЛУЧАЙНО</button>
+      <button id="btnCustomBack" class="btn primary">ГОТОВО</button>
+    </div>
+    <p class="hint" id="customHint">Внешний вид можно менять в меню и в лаборатории между матчами.</p>
   </div>
 </section>
 
@@ -46,6 +72,8 @@
       <select id="setQ"><option value="0">Низкая (быстро)</option><option value="1" selected>Средняя</option><option value="2">Высокая (тени, чёткость)</option></select>
     </label>
     <label class="check"><input id="setInvert" type="checkbox"><span>Инвертировать камеру по вертикали</span></label>
+    <label class="check"><input id="setFx" type="checkbox" checked><span>Эффекты скорости (линии, шлейф, наклон камеры)</span></label>
+    <button id="btnSettingsCustom" class="btn accent">🎨 ПЕРСОНАЖ</button>
     <button id="btnSettingsBack" class="btn primary">НАЗАД</button>
   </div>
 </section>
@@ -72,7 +100,10 @@
   </div>
   <button id="btnMenu" class="mini menu-btn" title="Меню">☰</button>
   <div id="hpWrap" class="hp hidden"><div id="hpBar"></div><span id="hpTxt">100</span></div>
+  <div id="speedo" class="speedo"><div id="speedBar"></div><b id="speedTxt">×1.0</b></div>
+  <div id="keyHint" class="keyhint hidden">WASD — ходьба · <b>SHIFT</b> (жми чаще!) — разгон · ПРОБЕЛ — прыжок · F / ЛКМ — удар · E — превращение</div>
   <div id="specBar" class="spec hidden">Вы наблюдаете за <b id="specName"></b> · нажмите, чтобы сменить</div>
+  <div id="speedLines"></div>
   <div id="vignette"></div>
 </div>
 

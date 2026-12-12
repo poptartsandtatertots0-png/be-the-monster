@@ -2,7 +2,7 @@
 // Работает и в Node.js (сервер), и в браузере (режим P2P: создатель комнаты — хост).
 // Сокет — любой объект с send(строка), readyState (1 = открыт), close().
 import { getMap, LAB_PLATFORMS } from './maps.js';
-import { MAP_IDS, MODE_IDS, stepBody, newBody, BODY, speedOf, decayBoost, PHYS, depenetrate } from './core.js';
+import { MAP_IDS, MODE_IDS, stepBody, newBody, BODY, speedOf, decayBoost, PHYS, depenetrate, sanitizeLook } from './core.js';
 
 const gcrypto = globalThis.crypto;
 function randInt(n) { const a = new Uint32Array(1); gcrypto.getRandomValues(a); return a[0] % n; }
@@ -72,12 +72,12 @@ function createRoom(pub, code) {
   rooms.set(room.code, room);
   return room;
 }
-function addPlayer(room, name) {
+function addPlayer(room, name, look) {
   const used = new Set([...room.players.values()].map((p) => p.color));
   let color = 0;
   while (used.has(color) && color < COLORS - 1) color++;
   const p = {
-    id: room.nextId++, name: cleanName(name), color, token: randHex(12),
+    id: room.nextId++, name: cleanName(name), color, token: randHex(12), look: sanitizeLook(look),
     ws: null, connected: true, dropAt: 0,
     body: newBody(0, 0.1, 0), yaw: 0, in: { mx: 0, mz: 0, jump: false },
     boost: 0, lastTap: 0, tapTokens: 8, hp: 100, lastDmg: 0,
@@ -120,7 +120,7 @@ function placeInLab(room, p) {
 function sendRoster(room) {
   bcast(room, {
     t: 'room', code: room.code, host: room.hostId, phase: room.phase,
-    players: [...room.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.connected })),
+    players: [...room.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, on: p.connected, look: p.look })),
   });
 }
 function phaseMsg(room) {
@@ -266,7 +266,7 @@ function doSlash(room, p, yaw) {
     if (v.role !== 'survivor' || !v.alive) continue;
     const dx = v.body.x - p.body.x, dz = v.body.z - p.body.z;
     const d = Math.hypot(dx, dz);
-    if (d > 3.1 || Math.abs(v.body.y - p.body.y) > 2.4) continue;
+    if (d > 3.5 || Math.abs(v.body.y - p.body.y) > 2.4) continue;
     if (d > 0.6 && (dx * fx + dz * fz) / d < 0.1) continue;
     eliminate(room, v, p);
   }
@@ -411,7 +411,7 @@ function sendSnapshots(room) {
 function joinedMsg(room, p) {
   return {
     t: 'joined', you: p.id, code: room.code, token: p.token, host: room.hostId,
-    players: [...room.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, on: q.connected })),
+    players: [...room.players.values()].map((q) => ({ id: q.id, name: q.name, color: q.color, on: q.connected, look: q.look })),
     phase: phaseMsg(room), max: MAX_PLAYERS,
   };
 }
@@ -422,8 +422,12 @@ function attach(ws, room, p, resumed) {
   room.emptySince = 0;
   ws.ctx = { room, p };
   send(p, joinedMsg(room, p));
-  if (room.phase !== 'lobby' && room.endInfo && room.phase === 'results') send(p, { t: 'result', ...room.endInfo });
-  if (!LAB_PHASES.has(room.phase)) send(p, { t: 'role', role: p.role, mates: [] });
+  if (!LAB_PHASES.has(room.phase)) {
+    const mates = p.role === 'monster' ? [...room.players.values()].filter((q) => q.id !== p.id && q.role === 'monster').map((q) => q.id) : [];
+    send(p, { t: 'role', role: p.role, mates, resumed: true });
+  }
+  // итоги отправляем после роли, чтобы карточка роли не перекрыла экран результатов
+  if (room.endInfo && room.phase === 'results') send(p, { t: 'result', ...room.endInfo });
   bcast(room, { t: 'ev', k: resumed ? 'back' : 'joined', id: p.id, name: p.name }, p.id);
   sendRoster(room);
 }
@@ -442,12 +446,12 @@ export function handleMessage(ws, raw) {
         if (!code || rooms.has(code)) return errTo('Код комнаты занят.', 'code_taken');
       }
       const room = createRoom(false, code);
-      const p = addPlayer(room, m.name);
+      const p = addPlayer(room, m.name, m.look);
       attach(ws, room, p, false);
     } else if (m.t === 'quick') {
       let room = [...rooms.values()].find((r) => r.pub && LAB_PHASES.has(r.phase) && r.players.size < MAX_PLAYERS && connectedList(r).length > 0);
       if (!room) room = createRoom(true);
-      const p = addPlayer(room, m.name);
+      const p = addPlayer(room, m.name, m.look);
       attach(ws, room, p, false);
     } else if (m.t === 'join') {
       const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -455,7 +459,7 @@ export function handleMessage(ws, raw) {
       if (!room) return errTo('Комната с таким кодом не найдена.', 'no_room');
       if (room.players.size >= MAX_PLAYERS) return errTo('Комната заполнена.', 'full');
       if (!LAB_PHASES.has(room.phase)) return errTo('В этой комнате уже идёт матч. Попробуйте через минуту.', 'busy');
-      const p = addPlayer(room, m.name);
+      const p = addPlayer(room, m.name, m.look);
       attach(ws, room, p, false);
     } else if (m.t === 'rejoin') {
       const code = String(m.code || '').toUpperCase();
@@ -491,6 +495,12 @@ export function handleMessage(ws, raw) {
       }
       break;
     case 'slash': doSlash(room, p, Number(m.yaw)); break;
+    case 'look':
+      // внешний вид меняется только в лаборатории, чтобы оборотень не выдал себя посреди матча
+      if (!LAB_PHASES.has(room.phase)) return;
+      p.look = sanitizeLook(m.look);
+      sendRoster(room);
+      break;
     case 'transform': doTransform(room, p); break;
     case 'start':
       if (room.hostId !== p.id) return errTo('Начать игру может только хозяин комнаты.');

@@ -15,8 +15,13 @@ export function initAudio() {
 export function setVolume(v) { volume = v; if (master) master.gain.value = v; }
 export function resumeAudio() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
 
+// буферы шума кэшируются: раньше каждый шаг создавал новый буфер и нагружал сборщик мусора
+const noiseCache = new Map();
 function noiseBuf(sec = 1) {
-  const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate);
+  const key = Math.round(sec * 100);
+  if (noiseCache.has(key)) return noiseCache.get(key);
+  const b = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * sec)), ctx.sampleRate);
+  noiseCache.set(key, b);
   const d = b.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   return b;
@@ -96,6 +101,26 @@ export function step(vol = 0.25, p = 0, heavy = false) {
     const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.2);
     const g2 = ctx.createGain(); env(g2, t, 0.005, 0.9, 0.22); o.connect(g2); g2.connect(out); o.start(t); o.stop(t + 0.25);
   }
+}
+// Рывок при нажатии БЕГ: свист воздуха, тем выше, чем больше разгон (k = 0..1)
+export function whoosh(vol = 0.3, k = 0) {
+  if (!ctx) return;
+  const out = pan(vol, 0), t = ctx.currentTime;
+  const n = ctx.createBufferSource(); n.buffer = noiseBuf(0.4);
+  const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.4;
+  const f0 = 500 + k * 900;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f0 * 3.2, t + 0.18);
+  const g = ctx.createGain(); env(g, t, 0.02, 0.8, 0.22);
+  n.connect(f); f.connect(g); g.connect(out); n.start(t); n.stop(t + 0.4);
+}
+// «Пуф» перьев при выбывании
+export function poof(vol = 0.4, p = 0) {
+  if (!ctx) return;
+  const out = pan(vol, p), t = ctx.currentTime;
+  const n = ctx.createBufferSource(); n.buffer = noiseBuf(0.5);
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(3000, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.35);
+  const g = ctx.createGain(); env(g, t, 0.01, 0.9, 0.4);
+  n.connect(f); f.connect(g); g.connect(out); n.start(t); n.stop(t + 0.5);
 }
 export function thud(vol = 0.6) { step(vol, 0, true); }
 export function jump(vol = 0.2) { step(vol * 0.6, 0, false); }

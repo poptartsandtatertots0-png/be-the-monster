@@ -20,13 +20,15 @@ export const PHYS = {
   G: 20,
   JUMP: 6.8,
   STEP: 0.45,
-  WALK: 3.6,
-  MON_MULT: 1.15,
+  WALK: 7.2, // базовая скорость удвоена (было 3.6)
+  MON_MULT: 1.12,
   FALL_SAFE: 9, // м/с — безопасная скорость приземления
   FALL_DMG: 7, // урон за каждый м/с сверх безопасной
-  TAP_GAIN: 0.18,
-  BOOST_K: 1.2,
-  BOOST_MAX_BONUS: 0.75,
+  TAP_GAIN: 0.42, // каждое нажатие БЕГ даёт заметно больше скорости
+  BOOST_K: 1.6,
+  BOOST_MAX_BONUS: 1.6, // до ×2.6 от базовой скорости при частых нажатиях
+  ACCEL_GROUND: 70,
+  ACCEL_AIR: 22,
 };
 export const BODY = {
   human: { r: 0.35, h: 1.75 },
@@ -44,14 +46,36 @@ export function rng(seed) {
 // Скорость движения. Каждое нажатие RUN увеличивает boost без ограничения числа нажатий;
 // отдача по скорости плавно насыщается, поэтому скорость растёт с каждым тапом, но остаётся управляемой.
 export function speedOf(boost, monster, hp) {
-  const sprint = 1 + PHYS.BOOST_MAX_BONUS * (1 - Math.exp(-boost / PHYS.BOOST_K));
+  const sprint = sprintMul(boost);
   const hpMul = 0.65 + 0.35 * Math.max(0, Math.min(100, hp)) / 100;
   return PHYS.WALK * sprint * (monster ? PHYS.MON_MULT : 1) * hpMul;
 }
 
+export function sprintMul(boost) {
+  return 1 + PHYS.BOOST_MAX_BONUS * (1 - Math.exp(-Math.max(0, boost) / PHYS.BOOST_K));
+}
+
 export function decayBoost(boost, dt, sinceTap) {
-  const rate = sinceTap < 0.35 ? 0.5 : 1.6;
+  const rate = sinceTap < 0.5 ? 0.3 : 0.95;
   return Math.max(0, boost - rate * dt);
+}
+
+// ---------- Внешний вид персонажа ----------
+// Все значения — небольшие целые числа; -1 означает «по умолчанию» (цвет комнаты / случайная кожа).
+export const LOOK_LIMITS = {
+  shirt: [-1, 11], pants: [0, 7], skin: [-1, 7], hair: [0, 5], hairc: [0, 7], hat: [0, 6],
+  face: [0, 3], back: [0, 3], trail: [0, 6], mskin: [0, 4], meye: [0, 4],
+};
+export const DEFAULT_LOOK = { shirt: -1, pants: 0, skin: -1, hair: 1, hairc: 0, hat: 0, face: 0, back: 0, trail: 0, mskin: 0, meye: 0 };
+export function sanitizeLook(o) {
+  const out = {};
+  for (const k of Object.keys(LOOK_LIMITS)) {
+    const [lo, hi] = LOOK_LIMITS[k];
+    let v = o && typeof o === 'object' ? Math.round(Number(o[k])) : NaN;
+    if (!Number.isFinite(v) || v < lo || v > hi) v = DEFAULT_LOOK[k];
+    out[k] = v;
+  }
+  return out;
 }
 
 // ---------- Физика ----------
@@ -105,7 +129,7 @@ function moveAxis(p, axis, d, r, h, solids) {
 export function stepBody(p, inp, dt, solids, dims, speed) {
   const { r, h } = dims;
   const gr = p.onGround;
-  const accel = gr ? 45 : 14;
+  const accel = gr ? PHYS.ACCEL_GROUND : PHYS.ACCEL_AIR;
   p.vx = approach(p.vx, inp.mx * speed, accel * dt);
   p.vz = approach(p.vz, inp.mz * speed, accel * dt);
   if (inp.jump && gr) {

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { getMap, LAB_PLATFORMS } from './maps.js';
-import { stepBody, newBody, BODY, speedOf, decayBoost, PHYS, MAP_NAMES, MODE_NAMES, MAP_DESC, MODE_DESC, MAP_IDS, MODE_IDS, rayHit, depenetrate } from './core.js';
+import { stepBody, newBody, BODY, speedOf, sprintMul, decayBoost, PHYS, MAP_NAMES, MODE_NAMES, MAP_DESC, MODE_DESC, rayHit, sanitizeLook, LOOK_LIMITS } from './core.js';
 import { setAnisotropy, textTexture, disposeMaterials } from './textures.js';
 import { buildWorld, buildSky, Weather, LightPool } from './world.js';
-import { Avatar, PLAYER_COLORS, nameSprite } from './models.js';
+import { Avatar, LOOK, LOOK_NAMES, shirtColor, trailColor } from './models.js';
 import * as A from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,17 +19,20 @@ const sess = {
 // ---------------- настройки ----------------
 const settings = {
   vol: +store.get('vol', 80), sens: +store.get('sens', 100), q: +store.get('q', 1), invert: store.get('inv', '0') === '1',
+  fx: store.get('fx', '1') === '1',
 };
 function applySettingsUI() {
   $('setVol').value = settings.vol; $('setVolV').textContent = settings.vol;
   $('setSens').value = settings.sens; $('setSensV').textContent = settings.sens;
-  $('setQ').value = settings.q; $('setInvert').checked = settings.invert;
+  $('setQ').value = settings.q; $('setInvert').checked = settings.invert; $('setFx').checked = settings.fx;
 }
 applySettingsUI();
 $('setVol').oninput = (e) => { settings.vol = +e.target.value; $('setVolV').textContent = settings.vol; store.set('vol', settings.vol); A.setVolume(settings.vol / 100); };
 $('setSens').oninput = (e) => { settings.sens = +e.target.value; $('setSensV').textContent = settings.sens; store.set('sens', settings.sens); };
 $('setQ').onchange = (e) => { settings.q = +e.target.value; store.set('q', settings.q); applyQuality(); if (G.mapId) loadScene(G.mapId, true); };
 $('setInvert').onchange = (e) => { settings.invert = e.target.checked; store.set('inv', settings.invert ? '1' : '0'); };
+$('setFx').onchange = (e) => { settings.fx = e.target.checked; store.set('fx', settings.fx ? '1' : '0'); };
+let myLook = (() => { try { return sanitizeLook(JSON.parse(store.get('look', '{}'))); } catch { return sanitizeLook({}); } })();
 $('nick').value = store.get('nick', '');
 
 // ---------------- рендерер ----------------
@@ -42,6 +45,9 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, 1, 0.1, 300);
 const touchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+// на компьютере джойстик не нужен и только перекрывал клики мышью по левой половине экрана
+if (!touchDevice) document.body.classList.add('desktop');
+let baseFov = 68;
 function applyQuality() {
   const dpr = Math.min(window.devicePixelRatio || 1, settings.q === 2 ? 2 : settings.q === 1 ? 1.5 : 1);
   renderer.setPixelRatio(dpr);
@@ -53,7 +59,8 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.fov = w / h < 1 ? 80 : 68;
+  baseFov = w / h < 1 ? 80 : 68;
+  camera.fov = baseFov;
   camera.updateProjectionMatrix();
   $('rotate').classList.toggle('hidden', !(touchDevice && h > w && G.inGame));
 }
@@ -112,7 +119,7 @@ async function enter(first) {
   setMenuBusy(true);
   try {
     if (G.ws) { G.ws.onclose = null; G.ws.close(); G.ws = null; }
-    await connect({ ...first, name: nick });
+    await connect({ ...first, name: nick, look: myLook });
   } catch {
     $('menuErr').textContent = 'Не удалось подключиться к серверу. Проверьте соединение.';
     setMenuBusy(false);
@@ -135,7 +142,7 @@ $('btnSettingsBack').onclick = () => {
   $('settings').classList.add('hidden');
   if (G.inGame) { $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden'); } else $('menu').classList.remove('hidden');
 };
-$('btnMenu').onclick = () => { A.click(); $('hud').classList.add('hidden'); $('controls').classList.add('hidden'); $('settings').classList.remove('hidden'); };
+$('btnMenu').onclick = () => { A.click(); unlockPointer(); $('hud').classList.add('hidden'); $('controls').classList.add('hidden'); $('settings').classList.remove('hidden'); };
 $('btnLeave').onclick = () => leaveRoom();
 $('btnStart').onclick = () => { A.click(); send({ t: 'start' }); };
 $('btnCopy').onclick = async () => {
@@ -148,7 +155,9 @@ $('btnCopy').onclick = async () => {
   if (p) $('code').value = p.toUpperCase().slice(0, 5);
 }
 
+function unlockPointer() { try { if (document.pointerLockElement) document.exitPointerLock(); } catch { /* ignore */ } }
 function leaveRoom() {
+  unlockPointer();
   send({ t: 'leave' });
   sess.set('code', null); sess.set('token', null);
   if (G.ws) { G.ws.onclose = null; G.ws.close(); G.ws = null; }
@@ -253,7 +262,7 @@ function renderRoster() {
   ul.textContent = '';
   for (const p of G.roster) {
     const li = document.createElement('li');
-    const dot = document.createElement('span'); dot.className = 'dot'; dot.style.color = '#' + PLAYER_COLORS[p.color % PLAYER_COLORS.length].toString(16).padStart(6, '0'); dot.style.background = 'currentColor';
+    const dot = document.createElement('span'); dot.className = 'dot'; dot.style.color = hex(shirtColor(p.look, p.color)); dot.style.background = 'currentColor';
     const nm = document.createElement('span'); nm.textContent = p.name + (p.id === G.you ? ' (вы)' : ''); if (!p.on) nm.className = 'off';
     li.append(dot, nm);
     if (p.id === G.host) { const c = document.createElement('span'); c.className = 'crown'; c.textContent = '★'; c.title = 'Хозяин комнаты'; li.append(c); }
@@ -261,7 +270,7 @@ function renderRoster() {
     li.dataset.id = p.id;
     ul.append(li);
   }
-  for (const p of G.roster) { const a = G.avatars.get(p.id); if (a) a.setName(p.name); }
+  for (const p of G.roster) { const a = G.avatars.get(p.id); if (a) { a.setName(p.name); if (p.look) a.setLook(p.look); } }
 }
 
 function toast(text, cls = '') {
@@ -291,7 +300,8 @@ function onEvent(m) {
     case 'elim': {
       const av = G.avatars.get(m.id);
       const pan = panFor(m.x, m.z);
-      A.quack(0.9, pan);
+      A.quack(0.9, pan); A.poof(0.5, pan);
+      featherBurst(m.x, m.y + 1.1, m.z);
       if (m.id === G.you) { G.alive = false; showCenter('КРЯ!', 'Вас поймали. Наблюдайте за остальными.'); A.heartbeat(0); }
       else { floatText('КРЯ!', m.x, m.y + 2.4, m.z); }
       if (av) av.alive = false;
@@ -327,7 +337,7 @@ function onRole(m) {
   const texts = {
     monster: 'Поймай всех выживших кнопкой УДАР. Ты крупнее и быстрее.' + (G.mates.length ? ` Твой напарник: ${G.mates.map(nameOf).join(', ')}.` : ''),
     shifter: 'Ты выглядишь как обычный игрок. В нужный момент нажми ПРЕВРАТИТЬСЯ, затем охоться кнопкой УДАР.',
-    survivor: 'Беги, прячься и выживай до конца таймера. Нажимай БЕГ несколько раз подряд, чтобы ускориться.',
+    survivor: 'Беги, прячься и выживай до конца таймера. Жми БЕГ (Shift) часто-часто — каждое нажатие разгоняет сильнее!',
   };
   const ov = $('overlay');
   ov.className = m.role;
@@ -337,13 +347,14 @@ function onRole(m) {
   const p1 = document.createElement('p'); p1.textContent = texts[m.role];
   const p2 = document.createElement('p'); p2.textContent = `Карта: ${MAP_NAMES[G.mapId] || ''} · Режим: ${MODE_NAMES[G.modeId] || ''}`;
   card.append(h, p1, p2); ov.append(card);
-  setTimeout(() => { if (G.phase !== 'results') $('overlay').classList.add('hidden'); }, 4200);
+  setTimeout(() => { if (G.phase !== 'results') $('overlay').classList.add('hidden'); }, m.resumed ? 1800 : 4200);
   if (m.role === 'survivor') A.beep(300, 0.2, 0.3); else A.stinger(0.9);
   updateControlsVisibility();
 }
 
 function onResult(m) {
   A.heartbeat(0);
+  unlockPointer();
   const mine = G.role;
   const iWon = (m.winner === 'monsters') === (mine !== 'survivor');
   const ov = $('overlay');
@@ -491,6 +502,9 @@ let lastLocalTime = performance.now();
 function onSnapshot(m) {
   G.lastSnap = performance.now();
   G.snapRem = m.rem; G.votes = m.v; G.aliveSurv = m.alive; G.monsterWait = m.mt;
+  // Таймер сверяем с сервером по каждому снимку: сообщение о смене фазы могло прийти с опозданием,
+  // пока загружалась карта, и тогда таймер отставал на несколько секунд.
+  if (m.rem > 0) G.phaseEnd = performance.now() / 1000 + m.rem;
   if (m.me) { G.hp = m.me.hp; G.boost = m.me.boost; G.slashCd = m.me.sc; }
   const seen = new Set();
   for (const [id, x, y, z, yaw, spd, fl] of m.p) {
@@ -505,7 +519,6 @@ function onSnapshot(m) {
     a.frozen = !!(fl & 32);
     if (!a.have) { a.root.position.set(x, y, z); a.have = true; a.yaw = yaw; }
     if (id === G.you) {
-      const myMon = mon || !!(fl & 8);
       G.myForm = mon ? 'monster' : 'human';
       G.frozen = !!(fl & 32);
       G.alive = alive;
@@ -525,8 +538,8 @@ function reconcile(x, y, z, ground, mon) {
   const b = G.body;
   if (!G.predicted) { b.x = x; b.y = y; b.z = z; b.vx = b.vy = b.vz = 0; G.predicted = true; return; }
   const dx = x - b.x, dy = y - b.y, dz = z - b.z, d = Math.hypot(dx, dy, dz);
-  if (d > 2.2) { b.x = x; b.y = y; b.z = z; return; }
-  const k = d > 0.8 ? 0.35 : 0.08;
+  if (d > 4.5) { b.x = x; b.y = y; b.z = z; return; }
+  const k = d > 1.5 ? 0.35 : 0.08;
   b.x += dx * k; b.z += dz * k; b.y += dy * (Math.abs(dy) > 0.5 ? 0.3 : 0.12);
 }
 
@@ -544,10 +557,19 @@ function updateControlsVisibility() {
 function doAction(act, down) {
   if (!down) return;
   A.initAudio();
-  if (act === 'run') { send({ t: 'tap' }); G.boostLocal = (G.boostLocal || 0) + PHYS.TAP_GAIN; G.lastTapLocal = performance.now() / 1000; }
+  if (act === 'run') {
+    if (!G.alive || G.phase === 'results') return;
+    send({ t: 'tap' });
+    G.boostLocal = (G.boostLocal || 0) + PHYS.TAP_GAIN; G.lastTapLocal = performance.now() / 1000;
+    const k = (sprintMul(Math.max(G.boost, G.boostLocal)) - 1) / PHYS.BOOST_MAX_BONUS;
+    G.fovKick = Math.min(1, (G.fovKick || 0) + 0.45);
+    A.whoosh(0.22 + k * 0.2, k);
+    const btn = $('btnRun'); btn.classList.remove('burst'); void btn.offsetWidth; btn.classList.add('burst');
+    if (settings.fx) sprintBurst();
+  }
   else if (act === 'jump') G.jumpHeld = true;
   else if (act === 'slash') {
-    if (G.slashCd <= 0) send({ t: 'slash', yaw: G.face });
+    if (G.slashCd <= 0) send({ t: 'slash', yaw: aimYaw() });
   } else if (act === 'transform') send({ t: 'transform' });
 }
 document.querySelectorAll('.act').forEach((b) => {
@@ -611,6 +633,7 @@ document.querySelectorAll('.act').forEach((b) => {
     A.initAudio();
     if (e.pointerType === 'mouse') {
       if (document.pointerLockElement !== canvas) { try { canvas.requestPointerLock?.(); } catch { /* ignore */ } }
+      else if (!G.alive && G.phase === 'play') cycleSpectate();
       else if (e.button === 0) doAction(G.role !== 'survivor' && G.myForm === 'monster' ? 'slash' : 'run', true);
       return;
     }
@@ -666,6 +689,204 @@ function floatText(text, x, y, z) {
   sp.scale.set(2.4, 0.9, 1); sp.position.set(x, y, z); sp.renderOrder = 20; scene.add(sp);
   floaters.push({ sp, t: 0 });
 }
+
+const hex = (n) => '#' + (n >>> 0).toString(16).padStart(6, '0');
+
+// ---------------- частицы: шлейф бега, рывки, перья ----------------
+class Particles {
+  constructor(n) {
+    this.n = n; this.i = 0;
+    this.pos = new Float32Array(n * 3).fill(-9999);
+    this.col = new Float32Array(n * 3);
+    this.vel = new Float32Array(n * 3);
+    this.base = new Float32Array(n * 3);
+    this.life = new Float32Array(n); this.max = new Float32Array(n).fill(1); this.grav = new Float32Array(n);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    this.mat = new THREE.PointsMaterial({ size: 0.32, map: new THREE.CanvasTexture(c), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, fog: false });
+    this.obj = new THREE.Points(g, this.mat); this.obj.frustumCulled = false; this.obj.renderOrder = 5;
+    this.geo = g; this.active = 0;
+  }
+  spawn(x, y, z, vx, vy, vz, color, life, grav = 0) {
+    const i = this.i; this.i = (this.i + 1) % this.n; const j = i * 3;
+    this.pos[j] = x; this.pos[j + 1] = y; this.pos[j + 2] = z;
+    this.vel[j] = vx; this.vel[j + 1] = vy; this.vel[j + 2] = vz;
+    _pc.setHex(color); this.base[j] = _pc.r; this.base[j + 1] = _pc.g; this.base[j + 2] = _pc.b;
+    this.life[i] = life; this.max[i] = life; this.grav[i] = grav;
+    this.active = this.n;
+  }
+  update(dt) {
+    if (!this.active) return;
+    let any = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) continue;
+      const j = i * 3;
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) { this.pos[j + 1] = -9999; this.col[j] = this.col[j + 1] = this.col[j + 2] = 0; continue; }
+      any++;
+      this.vel[j + 1] -= this.grav[i] * dt;
+      const drag = Math.exp(-dt * 2.2);
+      this.vel[j] *= drag; this.vel[j + 2] *= drag;
+      this.pos[j] += this.vel[j] * dt; this.pos[j + 1] += this.vel[j + 1] * dt; this.pos[j + 2] += this.vel[j + 2] * dt;
+      const k = this.life[i] / this.max[i];
+      this.col[j] = this.base[j] * k; this.col[j + 1] = this.base[j + 1] * k; this.col[j + 2] = this.base[j + 2] * k;
+    }
+    this.active = any;
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.color.needsUpdate = true;
+  }
+}
+const _pc = new THREE.Color();
+const fx = new Particles(900);
+scene.add(fx.obj);
+function myTrailColor() { return G.role !== 'survivor' && G.myForm === 'monster' ? LOOK.meye[myLook.meye] : trailColor(myLook); }
+function sprintBurst() {
+  const me = G.body, c = myTrailColor();
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    fx.spawn(me.x + Math.cos(a) * 0.3, me.y + 0.15, me.z + Math.sin(a) * 0.3, Math.cos(a) * 5, 0.6 + Math.random(), Math.sin(a) * 5, c, 0.45);
+  }
+}
+function featherBurst(x, y, z) {
+  if (!settings.fx) return;
+  for (let i = 0; i < 60; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 4;
+    fx.spawn(x, y + Math.random() * 0.6, z, Math.cos(a) * sp, 2 + Math.random() * 4, Math.sin(a) * sp, Math.random() < 0.6 ? 0xffd84a : 0xffffff, 1.2 + Math.random() * 0.8, 5);
+  }
+}
+// Монстр бьёт туда, куда смотрит, но с небольшой помощью прицеливания: если рядом выживший — разворачиваемся к нему.
+function aimYaw() {
+  const me = G.body; let best = 4.2, yaw = G.face;
+  for (const a of G.avatars.values()) {
+    if (a.id === G.you || !a.alive || a.form === 'monster' || a.transT >= 0 || G.mates.includes(a.id)) continue;
+    const dx = a.root.position.x - me.x, dz = a.root.position.z - me.z, d = Math.hypot(dx, dz);
+    if (d >= best || Math.abs(a.root.position.y - me.y) > 2.4) continue;
+    const ay = Math.atan2(dx, dz); let diff = ay - G.face; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    if (Math.abs(diff) > 1.4 && d > 1.2) continue; // только цели примерно впереди
+    best = d; yaw = ay;
+  }
+  if (yaw !== G.face) G.face = yaw;
+  return yaw;
+}
+
+// ---------------- кастомизация персонажа ----------------
+const pv = { renderer: null, scene: null, cam: null, av: null, monster: false, rot: 0.5, drag: null };
+function pvInit() {
+  if (pv.renderer) return;
+  const c = $('pv');
+  pv.renderer = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true });
+  pv.renderer.outputColorSpace = THREE.SRGBColorSpace;
+  pv.renderer.toneMapping = THREE.ACESFilmicToneMapping; pv.renderer.toneMappingExposure = 1.2;
+  pv.scene = new THREE.Scene();
+  pv.cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+  pv.scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x1a1410, 1.4));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 4, 3); pv.scene.add(key);
+  const rim = new THREE.DirectionalLight(0x4fc3ff, 2.5); rim.position.set(-3, 2, -3); pv.scene.add(rim);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(1.1, 40), new THREE.MeshBasicMaterial({ color: 0x4fc3ff, transparent: true, opacity: 0.18 }));
+  floor.rotation.x = -Math.PI / 2; pv.scene.add(floor);
+  c.addEventListener('pointerdown', (e) => { pv.drag = e.clientX; c.setPointerCapture(e.pointerId); });
+  c.addEventListener('pointermove', (e) => { if (pv.drag !== null) { pv.rot += (e.clientX - pv.drag) * 0.012; pv.drag = e.clientX; } });
+  const up = () => { pv.drag = null; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+}
+function myColorIdx() { const me = G.roster.find((p) => p.id === G.you); return me ? me.color : 0; }
+function pvRebuild() {
+  pvInit();
+  if (pv.av) { pv.scene.remove(pv.av.root); pv.av.dispose(); }
+  pv.av = new Avatar({ id: 7, name: '', color: myColorIdx(), look: myLook });
+  pv.av.tag.visible = false;
+  pv.av.setForm(pv.monster ? 'monster' : 'human');
+  pv.scene.add(pv.av.root);
+  $('pvHuman').classList.toggle('on', !pv.monster); $('pvMonster').classList.toggle('on', pv.monster);
+}
+function pvRender(dt, t) {
+  if (!pv.renderer || !pv.av) return;
+  const c = $('pv'), w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  if (c.width !== Math.round(w * Math.min(2, devicePixelRatio)) || c.height !== Math.round(h * Math.min(2, devicePixelRatio))) {
+    pv.renderer.setPixelRatio(Math.min(2, devicePixelRatio)); pv.renderer.setSize(w, h, false);
+  }
+  pv.cam.aspect = w / h;
+  const mon = pv.monster, ty = mon ? 1.4 : 0.95, dist = mon ? 7.6 : 5.0;
+  pv.cam.position.set(0, ty + 0.35, dist); pv.cam.lookAt(0, ty, 0); pv.cam.updateProjectionMatrix();
+  if (pv.drag === null) pv.rot += dt * 0.5;
+  pv.av.tYaw = pv.rot; pv.av.yaw = pv.rot; pv.av.speed = 0; pv.av.grounded = true;
+  pv.av.update(dt, t);
+  pv.renderer.render(pv.scene, pv.cam);
+}
+const CUSTOM_ROWS = [
+  ['shirt', 'ФУТБОЛКА', 'sw', LOOK.shirt, true],
+  ['pants', 'ШТАНЫ', 'sw', LOOK.pants],
+  ['skin', 'КОЖА', 'sw', LOOK.skin, true],
+  ['hair', 'ПРИЧЁСКА', 'chip', LOOK_NAMES.hair],
+  ['hairc', 'ЦВЕТ ВОЛОС', 'sw', LOOK.hairc],
+  ['hat', 'ГОЛОВНОЙ УБОР', 'chip', LOOK_NAMES.hat],
+  ['face', 'ЛИЦО', 'chip', LOOK_NAMES.face],
+  ['back', 'СПИНА', 'chip', LOOK_NAMES.back],
+  ['trail', 'ШЛЕЙФ БЕГА', 'sw', LOOK.trail],
+  ['mskin', 'МОНСТР · ШКУРА', 'sw', LOOK.mskin, false, true],
+  ['meye', 'МОНСТР · ГЛАЗА', 'sw', LOOK.meye, false, true],
+];
+function buildCustomUI() {
+  const box = $('customOpts'); box.textContent = '';
+  for (const [key, label, kind, vals, hasAuto, monsterOpt] of CUSTOM_ROWS) {
+    const row = document.createElement('div'); row.className = 'opt';
+    const lb = document.createElement('span'); lb.textContent = label; row.append(lb);
+    const opts = document.createElement('div'); opts.className = 'opts';
+    const add = (v, el) => {
+      el.dataset.v = v; el.classList.toggle('on', myLook[key] === v);
+      el.onclick = () => {
+        A.initAudio(); A.click();
+        myLook[key] = v; myLook = sanitizeLook(myLook);
+        store.set('look', JSON.stringify(myLook));
+        for (const o of opts.children) o.classList.toggle('on', +o.dataset.v === myLook[key]);
+        pv.monster = !!monsterOpt;
+        pvRebuild(); lookChanged();
+      };
+      opts.append(el);
+    };
+    if (hasAuto) { const b = document.createElement('button'); b.className = 'sw auto'; b.title = 'Авто'; b.textContent = 'А'; add(-1, b); }
+    vals.forEach((v, i) => {
+      const b = document.createElement('button');
+      if (kind === 'sw') { b.className = 'sw'; b.style.background = hex(v); } else { b.className = 'chip'; b.textContent = v; }
+      add(i, b);
+    });
+    row.append(opts); box.append(row);
+  }
+}
+function lookChanged() {
+  if (!G.inGame) return;
+  send({ t: 'look', look: myLook });
+  const lab = G.phase === 'lobby' || G.phase === 'voteMap' || G.phase === 'voteMode';
+  $('customHint').textContent = lab ? 'Изменения сразу видны другим игрокам.' : 'Изменения применятся, когда вернётесь в лабораторию.';
+}
+function openCustom() {
+  A.click(); unlockPointer();
+  ['menu', 'settings', 'hud', 'controls'].forEach((i) => $(i).classList.add('hidden'));
+  $('custom').classList.remove('hidden');
+  buildCustomUI(); pvRebuild();
+  if (G.inGame) lookChanged();
+}
+$('btnCustom').onclick = openCustom;
+$('btnSettingsCustom').onclick = openCustom;
+$('pvHuman').onclick = () => { pv.monster = false; pvRebuild(); };
+$('pvMonster').onclick = () => { pv.monster = true; pvRebuild(); };
+$('btnRandom').onclick = () => {
+  const r = {};
+  for (const [k, [lo, hi]] of Object.entries(LOOK_LIMITS)) r[k] = lo + Math.floor(Math.random() * (hi - lo + 1));
+  r.hat = Math.random() < 0.35 ? 0 : r.hat; r.face = Math.random() < 0.5 ? 0 : r.face; r.back = Math.random() < 0.4 ? 0 : r.back;
+  myLook = sanitizeLook(r); store.set('look', JSON.stringify(myLook));
+  A.click(); buildCustomUI(); pvRebuild(); lookChanged();
+};
+$('btnCustomBack').onclick = () => {
+  A.click();
+  $('custom').classList.add('hidden');
+  if (G.inGame) { $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden'); } else $('menu').classList.remove('hidden');
+};
 
 // ---------------- миникарта ----------------
 const mm = $('minimap'), mmc = mm.getContext('2d');
@@ -723,7 +944,7 @@ function drawMinimap(t) {
     } else if (G.phase === 'play' && iAmMon) {
       mmc.fillStyle = '#9ee7ff'; mmc.beginPath(); mmc.arc(pos.x, pos.z, 1.0, 0, 7); mmc.fill();
     } else {
-      mmc.fillStyle = '#' + PLAYER_COLORS[a.color % PLAYER_COLORS.length].toString(16).padStart(6, '0');
+      mmc.fillStyle = hex(shirtColor(a.look, a.color));
       mmc.beginPath(); mmc.arc(pos.x, pos.z, 1.0, 0, 7); mmc.fill();
     }
   }
@@ -760,6 +981,7 @@ function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, clock.getDelta());
   const t = clock.elapsedTime;
+  if (!$('custom').classList.contains('hidden')) pvRender(dt, t);
   if (!G.inGame || !G.def) { renderer.render(scene, camera); return; }
   const def = G.def;
   const me = G.body;
@@ -775,7 +997,6 @@ function frame() {
   const wx = fwdX * my + rX * mx, wz = fwdZ * my + rZ * mx;
   const wl = Math.hypot(wx, wz);
   if (wl > 0.05) G.face = Math.atan2(wx, wz);
-  if (G.role !== 'survivor' && mon && (G.slashCd > 0.9)) { /* во время удара направление держим */ }
   const jump = G.jumpHeld || G.jumpBtn || keys.has('Space');
 
   // локальное предсказание движения
@@ -786,7 +1007,10 @@ function frame() {
     const speed = speedOf(bst, mon, G.hp);
     const inp = canMove ? { mx: wx, mz: wz, jump } : { mx: 0, mz: 0, jump: false };
     const wasGround = me.onGround;
-    const impact = stepBody(me, inp, dt, def.solids, dims, speed);
+    // дробим шаг: при низком FPS и удвоенной скорости тело могло проскочить сквозь тонкую стену
+    const sub = Math.max(1, Math.ceil(dt / (1 / 60)));
+    let impact = 0;
+    for (let i = 0; i < sub; i++) { impact = Math.max(impact, stepBody(me, inp, dt / sub, def.solids, dims, speed)); if (i === 0) inp.jump = false; }
     if (impact > 4 && !wasGround) { A.thud(Math.min(0.8, impact / 14)); if (impact > PHYS.FALL_SAFE) { G.shake = 0.35; $('vignette').className = 'dmg'; setTimeout(() => ($('vignette').className = ''), 300); } }
     G.jumpHeld = false;
     if (G.lastGround && !me.onGround && me.vy > 3) A.jump();
@@ -812,6 +1036,16 @@ function frame() {
       p.x += (a.serverPos[0] - p.x) * k; p.y += (a.serverPos[1] - p.y) * k; p.z += (a.serverPos[2] - p.z) * k;
     }
     a.update(dt, t);
+    // шлейф скорости
+    if (settings.fx && a.root.visible && a.speed > PHYS.WALK * 1.2) {
+      const sp = a.id === G.you && G.predicted ? Math.hypot(me.vx, me.vz) : a.speed;
+      const amt = (sp - PHYS.WALK * 1.15) * dt * 4.5;
+      const n = Math.floor(amt) + (Math.random() < amt % 1 ? 1 : 0);
+      const isMon = a.form === 'monster';
+      const col = isMon ? LOOK.meye[(a.look && a.look.meye) || 0] : trailColor(a.look);
+      const p = a.root.position;
+      for (let i = 0; i < n; i++) fx.spawn(p.x + (Math.random() - 0.5) * 0.5, p.y + 0.1 + Math.random() * (isMon ? 2 : 1.3), p.z + (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6, col, 0.5 + Math.random() * 0.3);
+    }
     // имя: показываем рядом; монстру — скрываем, чтобы не мешало
     a.tag.visible = a.id !== G.you && (a.root.position.distanceTo(camera.position) < 14 || G.phase === 'lobby' || G.phase === 'voteMap' || G.phase === 'voteMode');
     if (G.phase === 'play' && a.form === 'monster') a.tag.visible = false;
@@ -836,7 +1070,16 @@ function frame() {
     if (specAv) { target = specAv.root.position; tHeight = specAv.form === 'monster' ? 2.1 : 1.55; $('specName').textContent = specAv.name; }
     else target = me;
   }
-  const dist = mon ? 6.4 : 4.4;
+  // эффекты скорости: отдаление камеры, расширение FOV, линии скорости
+  const mySpd = G.alive && G.predicted ? Math.hypot(me.vx, me.vz) : 0;
+  const spdK = Math.max(0, Math.min(1, (mySpd - PHYS.WALK * 1.05) / (PHYS.WALK * 1.3)));
+  G.spdFx = (G.spdFx || 0) + (spdK - (G.spdFx || 0)) * Math.min(1, dt * 6);
+  G.fovKick = Math.max(0, (G.fovKick || 0) - dt * 3);
+  const fxOn = settings.fx ? 1 : 0;
+  const wantFov = baseFov + fxOn * (G.spdFx * 16 + G.fovKick * 4);
+  if (Math.abs(camera.fov - wantFov) > 0.05) { camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 10); camera.updateProjectionMatrix(); }
+  $('speedLines').style.opacity = (fxOn * Math.max(0, G.spdFx - 0.15) * 0.9).toFixed(2);
+  const dist = (mon ? 6.4 : 4.4) + fxOn * G.spdFx * 0.9;
   const cp = Math.cos(G.pitch), sp = Math.sin(G.pitch);
   const ox = -Math.sin(G.yaw) * cp, oy = sp, oz = -Math.cos(G.yaw) * cp;
   const hx = target.x, hy = target.y + tHeight, hz = target.z;
@@ -856,6 +1099,7 @@ function frame() {
     moon.position.set(hx + G.def.env.moon.dir[0] * 60, G.def.env.moon.dir[1] * 60, hz + G.def.env.moon.dir[2] * 60);
   }
   if (weather) weather.update(dt, camera.position);
+  fx.update(dt);
   if (sky) sky.position.set(camera.position.x, 0, camera.position.z);
   // анимация платформ
   for (const [, o] of platformLabels) { o.beam.rotation.y += dt * 0.4; o.sprite.position.y = 3.4 + Math.sin(t * 2) * 0.08; }
@@ -893,7 +1137,17 @@ function frame() {
     $('hpTxt').textContent = Math.round(G.hp);
     $('btnSlash').classList.toggle('cd', G.slashCd > 0.05);
     updateControlsVisibility();
-    $('btnRun').querySelector('span').textContent = (G.boost > 0.15) ? 'БЕГ ×' + (1 + G.boost * 0.6).toFixed(1) : 'БЕГ';
+    // множитель считаем той же формулой, что и физика (раньше подпись показывала неверное число)
+    const mul = sprintMul(Math.max(G.boost, G.boostLocal || 0));
+    $('btnRun').querySelector('span').textContent = mul > 1.05 ? 'БЕГ ×' + mul.toFixed(1) : 'БЕГ';
+    const sd = $('speedo'), on = mul > 1.05 && G.alive;
+    sd.classList.toggle('on', on);
+    sd.classList.toggle('up', G.phase === 'lobby');
+    $('speedBar').style.width = (((mul - 1) / PHYS.BOOST_MAX_BONUS) * 100).toFixed(1) + '%';
+    const txt = '×' + mul.toFixed(1);
+    if ($('speedTxt').textContent !== txt) { $('speedTxt').textContent = txt; if (mul > (G.lastMul || 0) + 0.05) { $('speedTxt').classList.remove('pop'); void $('speedTxt').offsetWidth; $('speedTxt').classList.add('pop'); } }
+    G.lastMul = mul;
+    $('keyHint').classList.toggle('hidden', touchDevice || !(G.phase === 'lobby' || G.phase === 'intro'));
   }
   renderer.render(scene, camera);
 }
